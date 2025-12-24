@@ -1,6 +1,6 @@
 package com.ponsiv.core.repository
 
 interface SessionRepository {
-    suspend fun loadSession(): String?
-    suspend fun persistSession(id: String?)
+    suspend fun loadSession(): java.util.UUID?
+    suspend fun persistSession(id: java.util.UUID?)
 }

@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import com.ponsiv.core.model.Look
 import com.ponsiv.ui.components.common.PonsivAsyncImage
 import com.ponsiv.ui.components.theme.PonsivColors
@@ -32,6 +33,8 @@ fun LookSlide(
     onLookClick: () -> Unit,
     onAuthorClick: () -> Unit,
     onProductTagClick: (String) -> Unit,
+    onCommentClick: () -> Unit,
+    onShareClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -40,14 +43,30 @@ fun LookSlide(
             .background(PonsivColors.Background)
     ) {
         // Look Cover Image
-        PonsivAsyncImage(
-            imageUrl = look.coverPath,
-            contentDescription = look.title,
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable { onLookClick() },
-            contentScale = ContentScale.Crop
-        )
+                .clickable { onLookClick() }
+        ) {
+            val widthPx = constraints.maxWidth.toFloat()
+            val heightPx = constraints.maxHeight.toFloat()
+
+            PonsivAsyncImage(
+                imageUrl = look.coverPath,
+                contentDescription = look.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+
+            look.productTags.forEach { tag ->
+                val x = (tag.position.x * widthPx).toInt()
+                val y = (tag.position.y * heightPx).toInt()
+                TagBadge(
+                    modifier = Modifier.offset { IntOffset(x, y) },
+                    onClick = { onProductTagClick(tag.productID) }
+                )
+            }
+        }
 
         // Gradient overlay at bottom
         Box(
@@ -83,14 +102,14 @@ fun LookSlide(
             LookActionButton(
                 icon = Icons.Outlined.Comment,
                 contentDescription = "Comentarios",
-                onClick = { /* TODO */ },
+                onClick = onCommentClick,
                 tint = Color.White
             )
 
             LookActionButton(
                 icon = Icons.Outlined.Share,
                 contentDescription = "Compartir",
-                onClick = { /* TODO */ },
+                onClick = onShareClick,
                 tint = Color.White
             )
         }
@@ -178,6 +197,28 @@ fun LookSlide(
                 color = Color.White.copy(alpha = 0.7f)
             )
         }
+    }
+}
+
+@Composable
+private fun TagBadge(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(PonsivColors.Accent)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Add,
+            contentDescription = "Producto",
+            tint = Color.White,
+            modifier = Modifier.size(14.dp)
+        )
     }
 }
 

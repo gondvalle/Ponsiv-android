@@ -5,43 +5,34 @@ import java.math.BigDecimal
 
 @Serializable
 data class CartState(
-    val quantities: MutableMap<String, Int> = mutableMapOf()
+    val quantities: Map<String, Int> = emptyMap()
 ) {
     fun update(productID: String, delta: Int): CartState {
-        val newQuantities = quantities.toMutableMap()
-        val next = (newQuantities[productID] ?: 0) + delta
+        val next = (quantities[productID] ?: 0) + delta
+        val updated = quantities.toMutableMap()
         if (next <= 0) {
-            newQuantities.remove(productID)
+            updated.remove(productID)
         } else {
-            newQuantities[productID] = next
+            updated[productID] = next
         }
-        return copy(quantities = newQuantities)
+        return copy(quantities = updated)
     }
 
     fun remove(productID: String): CartState {
-        val newQuantities = quantities.toMutableMap()
-        newQuantities.remove(productID)
-        return copy(quantities = newQuantities)
+        val updated = quantities.toMutableMap()
+        updated.remove(productID)
+        return copy(quantities = updated)
     }
 
-    fun clear(): CartState {
-        return CartState()
-    }
+    fun clear(): CartState = copy(quantities = emptyMap())
 
-    fun total(products: List<Product>): BigDecimal {
-        val productMap = products.associateBy { it.id }
+    fun total(using: List<Product>): BigDecimal {
+        val map = using.associateBy { it.id }
         var sum = BigDecimal.ZERO
         for ((id, qty) in quantities) {
-            val product = productMap[id] ?: continue
-            val line = product.price.multiply(BigDecimal(qty))
-            sum = sum.add(line)
+            val product = map[id] ?: continue
+            sum = sum.add(product.price.multiply(BigDecimal(qty)))
         }
         return sum
     }
-
-    val itemCount: Int
-        get() = quantities.values.sum()
-
-    val isEmpty: Boolean
-        get() = quantities.isEmpty()
 }

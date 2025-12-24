@@ -1,27 +1,28 @@
 package com.ponsiv.infrastructure.persistence
 
+import android.content.Context
 import com.ponsiv.core.model.*
-import com.ponsiv.core.repository.CartRepository
-import com.ponsiv.core.repository.CommentRepository
-import com.ponsiv.core.repository.EngagementRepository
-import com.ponsiv.core.repository.LookRepository
-import com.ponsiv.core.repository.MessagingRepository
-import com.ponsiv.core.repository.OrderRepository
-import com.ponsiv.core.repository.ProductRepository
-import com.ponsiv.core.repository.SessionRepository
-import com.ponsiv.core.repository.SocialGraphRepository
-import com.ponsiv.core.repository.UserRepository
+import com.ponsiv.core.repository.*
+import com.ponsiv.core.util.AppError
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
 import java.math.BigDecimal
 import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 
-/**
- * Simple in-memory store that mimics the iOS PonsivDataStore behavior.
- * This keeps the project buildable while wiring UI and repositories.
- */
-class PonsivDataStore :
-    ProductRepository,
+@Singleton
+class PonsivDataStore @Inject constructor(
+    @ApplicationContext private val context: Context
+) : ProductRepository,
     EngagementRepository,
     UserRepository,
     SessionRepository,
@@ -33,355 +34,736 @@ class PonsivDataStore :
     MessagingRepository {
 
     private val mutex = Mutex()
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+    private val stateFile = File(context.filesDir, "ponsiv_state.json")
 
-    // Core data
-    private val productList = mutableListOf<Product>().apply { addAll(seedProducts()) }
-    private val lookList = mutableListOf<Look>().apply { addAll(seedLooks()) }
-    private val orders = mutableListOf<Order>()
-    private val followers = mutableMapOf<String, MutableSet<String>>()
-    private val cartByUser = mutableMapOf<String, CartState>()
-    private val commentsByResource = mutableMapOf<String, MutableList<Comment>>()
-    private val threads = mutableListOf<MessageThread>()
-    private val messagesByThread = mutableMapOf<String, MutableList<DirectMessage>>()
-    private val likesByUser = mutableMapOf<String, MutableSet<String>>()
-    private val wardrobesByUser = mutableMapOf<String, MutableList<Wardrobe>>()
+    private var cachedProducts: List<Product>? = null
+    private var state: PersistedState = loadState()
 
-    private var currentUser: User? = seedUser()
-    private var sessionID: String? = UUID.randomUUID().toString()
+    @Serializable
+    private data class PersistedUser(
+        val id: @Serializable(with = UUIDSerializer::class) UUID,
+        val email: String,
+        val passwordHash: String,
+        val name: String,
+        val handle: String,
+        val avatarPath: String? = null,
+        val age: Int? = null,
+        val city: String? = null,
+        val bio: String? = null,
+        val sex: String? = null,
+        @Serializable(with = InstantSerializer::class)
+        val createdAt: Instant = Clock.System.now()
+    ) {
+        fun toUser(): User = User(
+            id = id,
+            email = email,
+            passwordHash = passwordHash,
+            name = name,
+            handle = handle,
+            avatarPath = avatarPath,
+            age = age,
+            city = city,
+            bio = bio,
+            sex = sex,
+            createdAt = createdAt
+        )
+    }
 
-    override suspend fun loadProducts(): List<Product> = mutex.withLock { productList.toList() }
+    @Serializable
+    private data class PersistedWardrobe(
+        val id: @Serializable(with = UUIDSerializer::class) UUID,
+        val name: String,
+        val productIDs: List<String>,
+        @Serializable(with = InstantSerializer::class)
+        val createdAt: Instant = Clock.System.now(),
+        val coverProductID: String? = null,
+        val coverImagePath: String? = null
+    ) {
+        fun toWardrobe(): Wardrobe = Wardrobe(
+            id = id,
+            name = name,
+            productIDs = productIDs,
+            createdAt = createdAt,
+            coverProductID = coverProductID,
+            coverImagePath = coverImagePath
+        )
+    }
+
+    @Serializable
+    private data class PersistedMessage(
+        val id: @Serializable(with = UUIDSerializer::class) UUID,
+        val threadID: String,
+        val senderID: @Serializable(with = UUIDSerializer::class) UUID,
+        val recipientIDs: List<@Serializable(with = UUIDSerializer::class) UUID>,
+        val text: String,
+        val productID: String? = null,
+        val lookID: String? = null,
+        val imageKey: String? = null,
+        @Serializable(with = InstantSerializer::class)
+        val createdAt: Instant = Clock.System.now(),
+        val readBy: List<@Serializable(with = UUIDSerializer::class) UUID> = emptyList(),
+        val isSystemMessage: Boolean = false
+    ) {
+        fun toMessage(): DirectMessage = DirectMessage(
+            id = id,
+            threadID = threadID,
+            senderID = senderID,
+            recipientIDs = recipientIDs.ifEmpty { listOf(senderID) },
+            text = text,
+            productID = productID,
+            lookID = lookID,
+            imageKey = imageKey,
+            createdAt = createdAt,
+            readBy = readBy,
+            isSystemMessage = isSystemMessage
+        )
+
+        companion object {
+            fun from(message: DirectMessage): PersistedMessage = PersistedMessage(
+                id = message.id,
+                threadID = message.threadID,
+                senderID = message.senderID,
+                recipientIDs = message.recipientIDs,
+                text = message.text,
+                productID = message.productID,
+                lookID = message.lookID,
+                imageKey = message.imageKey,
+                createdAt = message.createdAt,
+                readBy = message.readBy,
+                isSystemMessage = message.isSystemMessage
+            )
+        }
+    }
+
+    @Serializable
+    private data class PersistedThread(
+        val id: String,
+        val participantIDs: List<@Serializable(with = UUIDSerializer::class) UUID>,
+        val name: String? = null,
+        val avatarKey: String? = null,
+        val createdBy: @Serializable(with = UUIDSerializer::class) UUID,
+        @Serializable(with = InstantSerializer::class)
+        val createdAt: Instant = Clock.System.now()
+    ) {
+        fun toThread(messages: List<DirectMessage>): MessageThread = MessageThread(
+            id = id,
+            participantIDs = participantIDs,
+            name = name,
+            avatarKey = avatarKey,
+            messages = messages.sortedBy { it.createdAt }
+        )
+    }
+
+    @Serializable
+    private data class PersistedState(
+        val users: List<PersistedUser> = emptyList(),
+        val sessionUserID: @Serializable(with = UUIDSerializer::class) UUID? = null,
+        val carts: Map<String, Map<String, Int>> = emptyMap(),
+        val likes: Map<String, List<String>> = emptyMap(),
+        val wardrobe: Map<String, List<String>> = emptyMap(),
+        val wardrobeCollections: Map<String, List<PersistedWardrobe>> = emptyMap(),
+        val orders: Map<String, List<Order>> = emptyMap(),
+        val looks: List<Look> = emptyList(),
+        val comments: Map<String, List<Comment>> = emptyMap(),
+        val commentLikes: Map<String, List<String>> = emptyMap(),
+        val followers: Map<String, List<String>> = emptyMap(),
+        val following: Map<String, List<String>> = emptyMap(),
+        val messages: Map<String, List<PersistedMessage>> = emptyMap(),
+        val threads: Map<String, PersistedThread> = emptyMap()
+    )
+
+    // MARK: - ProductRepository
+
+    override suspend fun loadProducts(): List<Product> = mutex.withLock {
+        cachedProducts?.let { return it }
+        val products = decodeProducts()
+        cachedProducts = products
+        return products
+    }
 
     override suspend fun likeCounts(): Map<String, Int> = mutex.withLock {
-        productList.associate { product ->
-            product.id to likesByUser.values.count { it.contains(product.id) }
+        val tally = mutableMapOf<String, Int>()
+        for (ids in state.likes.values) {
+            ids.forEach { id -> tally[id] = (tally[id] ?: 0) + 1 }
         }
+        tally
     }
 
-    override suspend fun isLiked(productID: String, userID: String): Boolean = mutex.withLock {
-        likesByUser[userID]?.contains(productID) == true
+    // MARK: - EngagementRepository
+
+    override suspend fun likedIDs(userID: UUID): List<String> = mutex.withLock {
+        state.likes[userID.toString()] ?: emptyList()
     }
 
-    override suspend fun toggleLike(productID: String, userID: String): Boolean = mutex.withLock {
-        val set = likesByUser.getOrPut(userID) { mutableSetOf() }
-        val liked = if (set.contains(productID)) {
-            set.remove(productID)
+    override suspend fun wardrobeIDs(userID: UUID): List<String> = mutex.withLock {
+        state.wardrobe[userID.toString()] ?: emptyList()
+    }
+
+    override suspend fun isLiked(productID: String, userID: UUID): Boolean = mutex.withLock {
+        state.likes[userID.toString()]?.contains(productID) == true
+    }
+
+    override suspend fun isInWardrobe(productID: String, userID: UUID): Boolean = mutex.withLock {
+        state.wardrobe[userID.toString()]?.contains(productID) == true
+    }
+
+    override suspend fun toggleLike(productID: String, userID: UUID): Boolean = mutex.withLock {
+        val key = userID.toString()
+        val array = state.likes[key]?.toMutableList() ?: mutableListOf()
+        val liked = if (array.contains(productID)) {
+            array.remove(productID)
             false
         } else {
-            set.add(productID)
+            array.add(0, productID)
             true
         }
+        state = state.copy(likes = state.likes + (key to array))
+        persist()
         liked
     }
 
-    override suspend fun likedIDs(userID: String): List<String> = mutex.withLock {
-        likesByUser[userID]?.toList() ?: emptyList()
-    }
-
-    override suspend fun isInWardrobe(productID: String, userID: String): Boolean = mutex.withLock {
-        wardrobesByUser[userID]?.any { it.productIds.contains(productID) } == true
-    }
-
-    override suspend fun toggleWardrobe(productID: String, userID: String): Boolean = mutex.withLock {
-        val wardrobes = wardrobesByUser.getOrPut(userID) { mutableListOf(seedWardrobe()) }
-        val wardrobe = wardrobes.first()
-        val updated = if (wardrobe.productIds.contains(productID)) {
-            wardrobe.copy(productIds = wardrobe.productIds - productID)
+    override suspend fun toggleWardrobe(productID: String, userID: UUID): Boolean = mutex.withLock {
+        val key = userID.toString()
+        val array = state.wardrobe[key]?.toMutableList() ?: mutableListOf()
+        val added = if (array.contains(productID)) {
+            array.remove(productID)
+            false
         } else {
-            wardrobe.copy(productIds = wardrobe.productIds + productID)
+            array.add(0, productID)
+            true
         }
-        wardrobes[0] = updated
-        wardrobesByUser[userID] = wardrobes
-        updated.productIds.contains(productID)
+        var collections = state.wardrobeCollections[key] ?: emptyList()
+        if (!added) {
+            collections = collections.map {
+                it.copy(productIDs = it.productIDs.filterNot { id -> id == productID })
+            }
+        }
+        state = state.copy(
+            wardrobe = state.wardrobe + (key to array),
+            wardrobeCollections = state.wardrobeCollections + (key to collections)
+        )
+        persist()
+        added
     }
 
-    override suspend fun wardrobeIDs(userID: String): List<String> = mutex.withLock {
-        wardrobesByUser[userID]?.map { it.id } ?: emptyList()
-    }
-
-    override suspend fun wardrobes(userID: String): List<Wardrobe> = mutex.withLock {
-        wardrobesByUser[userID]?.toList() ?: listOf(seedWardrobe())
+    override suspend fun wardrobes(userID: UUID): List<Wardrobe> = mutex.withLock {
+        val key = userID.toString()
+        (state.wardrobeCollections[key] ?: emptyList())
+            .map { it.toWardrobe() }
+            .sortedByDescending { it.createdAt }
     }
 
     override suspend fun createWardrobe(
         name: String,
-        userID: String,
+        userID: UUID,
         initialProductIDs: List<String>
     ): Wardrobe = mutex.withLock {
-        val wardrobe = Wardrobe(id = UUID.randomUUID().toString(), name = name, productIds = initialProductIDs)
-        val wardrobes = wardrobesByUser.getOrPut(userID) { mutableListOf() }
-        wardrobes.add(wardrobe)
+        val key = userID.toString()
+        val trimmed = name.trim()
+        val wardrobe = Wardrobe(
+            id = UUID.randomUUID(),
+            name = trimmed,
+            productIDs = initialProductIDs,
+            createdAt = Clock.System.now(),
+            coverProductID = initialProductIDs.firstOrNull(),
+            coverImagePath = null
+        )
+        val existing = state.wardrobeCollections[key]?.toMutableList() ?: mutableListOf()
+        existing.add(0, PersistedWardrobe(
+            id = wardrobe.id,
+            name = wardrobe.name,
+            productIDs = wardrobe.productIDs,
+            createdAt = wardrobe.createdAt,
+            coverProductID = wardrobe.coverProductID,
+            coverImagePath = wardrobe.coverImagePath
+        ))
+        var global = state.wardrobe[key]?.toMutableList() ?: mutableListOf()
+        initialProductIDs.reversed().forEach { id ->
+            global.remove(id)
+            global.add(0, id)
+        }
+        state = state.copy(
+            wardrobeCollections = state.wardrobeCollections + (key to existing),
+            wardrobe = state.wardrobe + (key to global)
+        )
+        persist()
         wardrobe
     }
 
     override suspend fun updateWardrobeMembership(
         productID: String,
-        wardrobeIDs: List<String>,
-        userID: String
+        wardrobeIDs: List<UUID>,
+        userID: UUID
     ): List<Wardrobe> = mutex.withLock {
-        val wardrobes = wardrobesByUser.getOrPut(userID) { mutableListOf(seedWardrobe()) }
-        val updated = wardrobes.map { wardrobe ->
-            if (wardrobeIDs.contains(wardrobe.id)) {
-                wardrobe.copy(productIds = (wardrobe.productIds + productID).distinct())
+        val key = userID.toString()
+        val ids = wardrobeIDs.map { it.toString() }.toSet()
+        val collections = (state.wardrobeCollections[key] ?: emptyList()).map { collection ->
+            val has = ids.contains(collection.id.toString())
+            val updatedProducts = if (has) {
+                (listOf(productID) + collection.productIDs.filterNot { it == productID })
             } else {
-                wardrobe.copy(productIds = wardrobe.productIds - productID)
+                collection.productIDs.filterNot { it == productID }
             }
+            val cover = if (collection.coverProductID == productID && !updatedProducts.contains(productID)) {
+                updatedProducts.firstOrNull()
+            } else {
+                collection.coverProductID
+            }
+            collection.copy(productIDs = updatedProducts, coverProductID = cover)
         }
-        wardrobesByUser[userID] = updated.toMutableList()
-        updated
+        state = state.copy(wardrobeCollections = state.wardrobeCollections + (key to collections))
+        persist()
+        collections.map { it.toWardrobe() }.sortedByDescending { it.createdAt }
     }
 
-    override suspend fun removeProductFromAllWardrobes(productID: String, userID: String) {
+    override suspend fun removeProductFromAllWardrobes(productID: String, userID: UUID) {
+        val key = userID.toString()
         mutex.withLock {
-            val wardrobes = wardrobesByUser[userID] ?: return
-            wardrobesByUser[userID] = wardrobes.map { it.copy(productIds = it.productIds - productID) }.toMutableList()
+            val collections = (state.wardrobeCollections[key] ?: emptyList()).map { collection ->
+                val updated = collection.productIDs.filterNot { it == productID }
+                val cover = if (collection.coverProductID == productID) updated.firstOrNull() else collection.coverProductID
+                collection.copy(productIDs = updated, coverProductID = cover)
+            }
+            state = state.copy(wardrobeCollections = state.wardrobeCollections + (key to collections))
+            persist()
         }
     }
 
-    override suspend fun updateWardrobe(wardrobe: Wardrobe, userID: String): Wardrobe = mutex.withLock {
-        val wardrobes = wardrobesByUser.getOrPut(userID) { mutableListOf(seedWardrobe()) }
-        val idx = wardrobes.indexOfFirst { it.id == wardrobe.id }
-        if (idx >= 0) wardrobes[idx] = wardrobe else wardrobes.add(wardrobe)
+    override suspend fun updateWardrobe(wardrobe: Wardrobe, userID: UUID): Wardrobe = mutex.withLock {
+        val key = userID.toString()
+        val collections = state.wardrobeCollections[key]?.toMutableList() ?: throw AppError.NotFound
+        val idx = collections.indexOfFirst { it.id == wardrobe.id }
+        if (idx == -1) throw AppError.NotFound
+        collections[idx] = PersistedWardrobe(
+            id = wardrobe.id,
+            name = wardrobe.name,
+            productIDs = wardrobe.productIDs,
+            createdAt = wardrobe.createdAt,
+            coverProductID = wardrobe.coverProductID,
+            coverImagePath = wardrobe.coverImagePath
+        )
+        state = state.copy(wardrobeCollections = state.wardrobeCollections + (key to collections))
+        persist()
         wardrobe
     }
 
-    override suspend fun deleteWardrobe(id: String, userID: String) {
-        mutex.withLock { wardrobesByUser[userID]?.removeAll { it.id == id } }
+    override suspend fun deleteWardrobe(id: UUID, userID: UUID) {
+        val key = userID.toString()
+        mutex.withLock {
+            val collections = (state.wardrobeCollections[key] ?: emptyList()).filterNot { it.id == id }
+            state = state.copy(wardrobeCollections = state.wardrobeCollections + (key to collections))
+            persist()
+        }
     }
 
     override suspend fun setWardrobeCover(
-        wardrobeID: String,
+        wardrobeID: UUID,
         productID: String?,
         imagePath: String?,
-        userID: String
-    ): Wardrobe {
-        val wardrobes = wardrobesByUser.getOrPut(userID) { mutableListOf(seedWardrobe()) }
-        val idx = wardrobes.indexOfFirst { it.id == wardrobeID }
-        val updated = if (idx >= 0) {
-            wardrobes[idx].copy(coverImagePath = imagePath ?: wardrobes[idx].coverImagePath)
-        } else {
-            Wardrobe(id = wardrobeID, name = "Wardrobe", productIds = emptyList(), coverImagePath = imagePath)
-        }
-        if (idx >= 0) wardrobes[idx] = updated else wardrobes.add(updated)
-        wardrobesByUser[userID] = wardrobes
-        return updated
+        userID: UUID
+    ): Wardrobe = mutex.withLock {
+        val key = userID.toString()
+        val collections = state.wardrobeCollections[key]?.toMutableList() ?: throw AppError.NotFound
+        val idx = collections.indexOfFirst { it.id == wardrobeID }
+        if (idx == -1) throw AppError.NotFound
+        val updated = collections[idx].copy(coverProductID = productID, coverImagePath = imagePath)
+        collections[idx] = updated
+        state = state.copy(wardrobeCollections = state.wardrobeCollections + (key to collections))
+        persist()
+        updated.toWardrobe()
     }
+
+    // MARK: - UserRepository
 
     override suspend fun createUser(request: CreateUserRequest): User = mutex.withLock {
-        val newUser = User(
-            id = UUID.randomUUID().toString(),
+        if (state.users.any { it.email == request.email.lowercase() }) {
+            throw AppError.EmailAlreadyUsed
+        }
+        val hashed = hashPassword(request.password)
+        val user = User(
+            email = request.email.lowercase(),
+            passwordHash = hashed,
             name = request.name,
-            username = request.handle,
-            email = request.email,
+            handle = request.handle,
             avatarPath = request.avatarPath,
-            bio = request.bio
+            age = request.age,
+            city = request.city,
+            bio = request.bio,
+            sex = request.sex
         )
-        currentUser = newUser
-        newUser
+        val updatedUsers = state.users + PersistedUser(
+            id = user.id,
+            email = user.email,
+            passwordHash = user.passwordHash,
+            name = user.name,
+            handle = user.handle,
+            avatarPath = user.avatarPath,
+            age = user.age,
+            city = user.city,
+            bio = user.bio,
+            sex = user.sex,
+            createdAt = user.createdAt
+        )
+        state = state.copy(users = updatedUsers, sessionUserID = user.id)
+        persist()
+        user
     }
 
-    override suspend fun authenticate(email: String, password: String): User {
-        return currentUser ?: seedUser()
+    override suspend fun authenticate(email: String, password: String): User = mutex.withLock {
+        val persisted = state.users.firstOrNull { it.email == email.lowercase() }
+            ?: throw AppError.InvalidCredentials
+        val hashed = hashPassword(password)
+        if (hashed != persisted.passwordHash) throw AppError.InvalidCredentials
+        state = state.copy(sessionUserID = persisted.id)
+        persist()
+        persisted.toUser()
     }
 
-    override suspend fun currentUser(): User? = currentUser
+    override suspend fun currentUser(): User? = mutex.withLock {
+        val id = state.sessionUserID ?: return null
+        state.users.firstOrNull { it.id == id }?.toUser()
+    }
 
-    override suspend fun updateCurrentUser(update: (User) -> User): User = mutex.withLock {
-        val updated = update(currentUser ?: seedUser())
-        currentUser = updated
-        updated
+    override suspend fun updateCurrentUser(update: (User) -> Unit): User = mutex.withLock {
+        val id = state.sessionUserID ?: throw AppError.MissingSession
+        val idx = state.users.indexOfFirst { it.id == id }
+        if (idx == -1) throw AppError.MissingUser
+        val mutable = state.users[idx].toUser()
+        update(mutable)
+        val updatedUsers = state.users.toMutableList()
+        updatedUsers[idx] = PersistedUser(
+            id = mutable.id,
+            email = mutable.email,
+            passwordHash = mutable.passwordHash,
+            name = mutable.name,
+            handle = mutable.handle,
+            avatarPath = mutable.avatarPath,
+            age = mutable.age,
+            city = mutable.city,
+            bio = mutable.bio,
+            sex = mutable.sex,
+            createdAt = mutable.createdAt
+        )
+        state = state.copy(users = updatedUsers)
+        persist()
+        mutable
     }
 
     override suspend fun logout() {
-        currentUser = null
+        mutex.withLock {
+            state = state.copy(sessionUserID = null)
+            persist()
+        }
     }
 
     override suspend fun setCurrentUser(user: User?) {
-        currentUser = user
+        mutex.withLock {
+            state = state.copy(sessionUserID = user?.id)
+            persist()
+        }
     }
 
-    override suspend fun allUsers(): List<User> = listOfNotNull(currentUser ?: seedUser())
-
-    override suspend fun loadSession(): String? = sessionID
-
-    override suspend fun persistSession(id: String?) {
-        sessionID = id
+    override suspend fun allUsers(): List<User> = mutex.withLock {
+        state.users.map { it.toUser() }
     }
 
-    override suspend fun loadCart(userID: String): CartState = mutex.withLock {
-        cartByUser.getOrPut(userID) { CartState() }
+    // MARK: - SessionRepository
+
+    override suspend fun loadSession(): UUID? = mutex.withLock { state.sessionUserID }
+
+    override suspend fun persistSession(id: UUID?) {
+        mutex.withLock {
+            state = state.copy(sessionUserID = id)
+            persist()
+        }
     }
 
-    override suspend fun saveCart(cart: CartState, userID: String) {
-        mutex.withLock { cartByUser[userID] = cart }
+    // MARK: - CartRepository
+
+    override suspend fun loadCart(forUserID: UUID): CartState = mutex.withLock {
+        val quantities = state.carts[forUserID.toString()] ?: emptyMap()
+        CartState(quantities)
     }
 
-    override suspend fun clearCart(userID: String) {
-        mutex.withLock { cartByUser[userID] = CartState() }
+    override suspend fun saveCart(cart: CartState, forUserID: UUID) {
+        mutex.withLock {
+            state = state.copy(carts = state.carts + (forUserID.toString() to cart.quantities))
+            persist()
+        }
     }
 
-    override suspend fun loadLooks(): List<Look> = mutex.withLock { lookList.toList() }
+    override suspend fun clearCart(forUserID: UUID) {
+        mutex.withLock {
+            state = state.copy(carts = state.carts + (forUserID.toString() to emptyMap()))
+            persist()
+        }
+    }
+
+    // MARK: - OrderRepository
+
+    override suspend fun loadOrders(forUserID: UUID): List<Order> = mutex.withLock {
+        state.orders[forUserID.toString()] ?: emptyList()
+    }
+
+    override suspend fun save(orders: List<Order>, forUserID: UUID) {
+        mutex.withLock {
+            state = state.copy(orders = state.orders + (forUserID.toString() to orders))
+            persist()
+        }
+    }
+
+    // MARK: - SocialGraphRepository
+
+    override suspend fun followers(ofUserID: UUID): List<UUID> = mutex.withLock {
+        (state.followers[ofUserID.toString()] ?: emptyList()).map { UUID.fromString(it) }
+    }
+
+    override suspend fun following(ofUserID: UUID): List<UUID> = mutex.withLock {
+        (state.following[ofUserID.toString()] ?: emptyList()).map { UUID.fromString(it) }
+    }
+
+    override suspend fun follow(userID: UUID, targetUserID: UUID) {
+        mutex.withLock {
+            val followers = (state.followers[targetUserID.toString()] ?: emptyList()).toMutableList()
+            if (!followers.contains(userID.toString())) followers.add(0, userID.toString())
+            val following = (state.following[userID.toString()] ?: emptyList()).toMutableList()
+            if (!following.contains(targetUserID.toString())) following.add(0, targetUserID.toString())
+            state = state.copy(
+                followers = state.followers + (targetUserID.toString() to followers),
+                following = state.following + (userID.toString() to following)
+            )
+            persist()
+        }
+    }
+
+    override suspend fun unfollow(userID: UUID, targetUserID: UUID) {
+        mutex.withLock {
+            val followers = (state.followers[targetUserID.toString()] ?: emptyList())
+                .filterNot { it == userID.toString() }
+            val following = (state.following[userID.toString()] ?: emptyList())
+                .filterNot { it == targetUserID.toString() }
+            state = state.copy(
+                followers = state.followers + (targetUserID.toString() to followers),
+                following = state.following + (userID.toString() to following)
+            )
+            persist()
+        }
+    }
+
+    // MARK: - LookRepository
+
+    override suspend fun loadLooks(): List<Look> = mutex.withLock {
+        state.looks.sortedByDescending { it.createdAt }
+    }
 
     override suspend fun save(look: Look) {
         mutex.withLock {
-            lookList.add(look)
+            state = state.copy(looks = state.looks + look)
+            persist()
         }
     }
 
     override suspend fun update(look: Look) {
         mutex.withLock {
-            val idx = lookList.indexOfFirst { it.id == look.id }
-            if (idx >= 0) lookList[idx] = look else lookList.add(look)
+            val updated = state.looks.map { existing -> if (existing.id == look.id) look else existing }
+            state = state.copy(looks = updated)
+            persist()
         }
     }
 
     override suspend fun delete(lookID: String) {
-        mutex.withLock { lookList.removeAll { it.id == lookID } }
-    }
-
-    override suspend fun loadOrders(userID: String): List<Order> = mutex.withLock {
-        orders.filter { it.userId == userID }
-    }
-
-    override suspend fun save(orders: List<Order>, userID: String) {
         mutex.withLock {
-            this.orders.removeAll { it.userId == userID }
-            this.orders.addAll(orders)
+            val updated = state.looks.filterNot { it.id == lookID }
+            val comments = state.comments - commentThreadKey(lookID, Comment.ResourceType.LOOK)
+            val likes = state.likes.mapValues { (_, ids) -> ids.filterNot { it == lookID } }
+            state = state.copy(looks = updated, comments = comments, likes = likes)
+            persist()
         }
     }
 
-    override suspend fun loadComments(resourceID: String, resourceType: Comment.ResourceType): List<Comment> =
-        mutex.withLock {
-            commentsByResource[resourceID]?.toList() ?: emptyList()
-        }
+    // MARK: - CommentRepository
+
+    override suspend fun loadComments(resourceID: String, resourceType: Comment.ResourceType): List<Comment> = mutex.withLock {
+        state.comments[commentThreadKey(resourceID, resourceType)] ?: emptyList()
+    }
 
     override suspend fun createComment(
         resourceID: String,
         resourceType: Comment.ResourceType,
         author: Comment.Author,
         message: String,
-        parentID: String?
+        parentID: UUID?
     ): Comment = mutex.withLock {
-        val newComment = Comment(
-            id = UUID.randomUUID().toString(),
+        val comment = Comment(
             resourceID = resourceID,
             resourceType = resourceType,
             author = author,
-            message = message,
-            parentID = parentID
+            parentID = parentID,
+            message = message
         )
-        val list = commentsByResource.getOrPut(resourceID) { mutableListOf() }
-        list.add(newComment)
-        newComment
+        val key = commentThreadKey(resourceID, resourceType)
+        val thread = (state.comments[key] ?: emptyList()) + comment
+        state = state.copy(comments = state.comments + (key to thread))
+        persist()
+        comment
     }
 
     override suspend fun deleteComment(
-        commentID: String,
+        commentID: UUID,
         resourceID: String,
         resourceType: Comment.ResourceType,
-        requestingUserID: String
+        requestingUserID: UUID
     ) {
         mutex.withLock {
-            commentsByResource[resourceID]?.removeAll { it.id == commentID }
+            val key = commentThreadKey(resourceID, resourceType)
+            val thread = state.comments[key] ?: return@withLock
+            val updated = thread.filterNot { it.id == commentID || it.parentID == commentID }
+            val updatedLikes = state.commentLikes.mapValues { (_, ids) ->
+                ids.filterNot { it == commentID.toString() }
+            }
+            state = state.copy(comments = state.comments + (key to updated))
+            state = state.copy(commentLikes = updatedLikes)
+            persist()
         }
     }
 
-    override suspend fun followers(userID: String): List<String> = mutex.withLock {
-        followers[userID]?.map { it }?.toList() ?: emptyList()
-    }
-
-    override suspend fun following(userID: String): List<String> = mutex.withLock {
-        followers.filterValues { it.contains(userID) }.keys.toList()
-    }
-
-    override suspend fun follow(userID: String, targetUserID: String) {
-        mutex.withLock {
-            val set = followers.getOrPut(targetUserID) { mutableSetOf() }
-            set.add(userID)
+    override suspend fun toggleLike(commentID: UUID, userID: UUID): Boolean = mutex.withLock {
+        val key = userID.toString()
+        val array = state.commentLikes[key]?.toMutableList() ?: mutableListOf()
+        val liked = if (array.contains(commentID.toString())) {
+            array.remove(commentID.toString())
+            false
+        } else {
+            array.add(0, commentID.toString())
+            true
         }
+        state = state.copy(commentLikes = state.commentLikes + (key to array))
+        persist()
+        liked
     }
 
-    override suspend fun unfollow(userID: String, targetUserID: String) {
-        mutex.withLock {
-            followers[targetUserID]?.remove(userID)
+    override suspend fun likedCommentIDs(userID: UUID): List<UUID> = mutex.withLock {
+        state.commentLikes[userID.toString()]
+            ?.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }
+            ?: emptyList()
+    }
+
+    override suspend fun likeCounts(commentIDs: List<UUID>): Map<UUID, Int> = mutex.withLock {
+        val tally = mutableMapOf<UUID, Int>()
+        val ids = commentIDs.map { it.toString() }.toSet()
+        for (liked in state.commentLikes.values) {
+            liked.filter { ids.contains(it) }.forEach { id ->
+                val uuid = runCatching { UUID.fromString(id) }.getOrNull() ?: return@forEach
+                tally[uuid] = (tally[uuid] ?: 0) + 1
+            }
         }
+        tally
     }
 
-    override suspend fun loadThreads(userID: String): List<MessageThread> = mutex.withLock {
-        threads.filter { it.participantIds.contains(userID) }
-    }
+    // MARK: - MessagingRepository
 
-    override suspend fun loadThread(userID: String, otherUserID: String): MessageThread? = mutex.withLock {
-        threads.firstOrNull { thread ->
-            !thread.isGroup && thread.participantIds.toSet() == setOf(userID, otherUserID)
+    override suspend fun loadThreads(forUserID: UUID): List<MessageThread> = mutex.withLock {
+        val allThreadIDs = state.messages.keys + state.threads.keys
+        val threads = allThreadIDs.mapNotNull { id ->
+            val metadata = state.threads[id]
+            val messages = state.messages[id]?.map { it.toMessage() } ?: emptyList()
+            metadata?.toThread(messages) ?: buildThreadMetadataIfNeeded(id, messages)?.toThread(messages)
         }
+        threads.filter { it.participantIDs.contains(forUserID) }
+    }
+
+    override suspend fun loadThread(betweenUserID: UUID, andOtherUserID: UUID): MessageThread? = mutex.withLock {
+        val id = directThreadID(betweenUserID, andOtherUserID)
+        loadThread(id)
     }
 
     override suspend fun loadThread(id: String): MessageThread? = mutex.withLock {
-        threads.firstOrNull { it.id == id }
+        val metadata = state.threads[id] ?: return@withLock null
+        val messages = state.messages[id]?.map { it.toMessage() } ?: emptyList()
+        metadata.toThread(messages)
     }
 
-    override suspend fun createThread(participantIDs: List<String>, name: String?, createdBy: String): MessageThread =
-        mutex.withLock {
-            val thread = MessageThread(
-                id = UUID.randomUUID().toString(),
-                participantIds = participantIDs,
-                name = name,
-                isGroup = participantIDs.size > 2
-            )
-            threads.add(thread)
-            thread
-        }
+    override suspend fun createThread(participantIDs: List<UUID>, name: String?, createdBy: UUID): MessageThread = mutex.withLock {
+        val id = "grp#${UUID.randomUUID()}"
+        val metadata = PersistedThread(
+            id = id,
+            participantIDs = participantIDs,
+            name = name,
+            avatarKey = null,
+            createdBy = createdBy
+        )
+        state = state.copy(
+            threads = state.threads + (id to metadata),
+            messages = state.messages + (id to emptyList())
+        )
+        persist()
+        metadata.toThread(emptyList())
+    }
 
     override suspend fun sendMessage(
-        senderID: String,
-        recipientID: String,
+        senderID: UUID,
+        recipientID: UUID,
         text: String?,
         productID: String?,
         lookID: String?,
         imageData: ByteArray?,
         isSystemMessage: Boolean
     ): DirectMessage {
-        val thread = loadThread(senderID, recipientID) ?: createThread(
-            participantIDs = listOf(senderID, recipientID),
-            name = null,
-            createdBy = senderID
-        )
-        return sendMessage(thread.id, senderID, text, productID, lookID, imageData, isSystemMessage)
+        val threadID = directThreadID(senderID, recipientID)
+        return sendMessage(threadID, senderID, text, productID, lookID, imageData, isSystemMessage)
     }
 
     override suspend fun sendMessage(
         threadID: String,
-        senderID: String,
+        senderID: UUID,
         text: String?,
         productID: String?,
         lookID: String?,
         imageData: ByteArray?,
         isSystemMessage: Boolean
     ): DirectMessage = mutex.withLock {
-        val message = DirectMessage(
-            id = UUID.randomUUID().toString(),
-            threadId = threadID,
-            senderId = senderID,
-            content = text ?: "",
-            productIds = productID?.let { listOf(it) } ?: emptyList(),
-            lookIds = lookID?.let { listOf(it) } ?: emptyList()
-        )
-        val list = messagesByThread.getOrPut(threadID) { mutableListOf() }
-        list.add(message)
-        val idx = threads.indexOfFirst { it.id == threadID }
-        if (idx >= 0) {
-            val existing = threads[idx]
-            threads[idx] = existing.copy(lastMessage = message, unreadCount = existing.unreadCount + 1)
+        val resolvedText = text ?: ""
+        val participants = state.threads[threadID]?.participantIDs ?: run {
+            buildThreadMetadataIfNeeded(threadID, emptyList())?.participantIDs ?: listOf(senderID)
         }
+        val recipients = participants.filterNot { it == senderID }
+        val message = DirectMessage(
+            threadID = threadID,
+            senderID = senderID,
+            recipientIDs = recipients.ifEmpty { listOf(senderID) },
+            text = resolvedText,
+            productID = productID,
+            lookID = lookID,
+            imageKey = null,
+            isSystemMessage = isSystemMessage
+        )
+        val stored = (state.messages[threadID] ?: emptyList()).toMutableList()
+        stored.add(PersistedMessage.from(message))
+        val metadata = state.threads[threadID] ?: PersistedThread(
+            id = threadID,
+            participantIDs = listOf(senderID),
+            name = null,
+            avatarKey = null,
+            createdBy = senderID
+        )
+        state = state.copy(
+            messages = state.messages + (threadID to stored),
+            threads = state.threads + (threadID to metadata)
+        )
+        persist()
         message
     }
 
-    override suspend fun markThreadAsRead(threadID: String, userID: String) {
+    override suspend fun markThreadAsRead(threadID: String, userID: UUID) {
         mutex.withLock {
-            val idx = threads.indexOfFirst { it.id == threadID }
-            if (idx >= 0) {
-                threads[idx] = threads[idx].copy(unreadCount = 0)
+            val stored = state.messages[threadID] ?: return@withLock
+            val updated = stored.map { msg ->
+                if (msg.readBy.contains(userID)) msg
+                else msg.copy(readBy = msg.readBy + userID)
             }
+            state = state.copy(messages = state.messages + (threadID to updated))
+            persist()
         }
     }
 
@@ -389,79 +771,158 @@ class PonsivDataStore :
         id: String,
         name: String?,
         avatarKey: String?,
-        participantIDs: List<String>?
+        participantIDs: List<UUID>?
     ): MessageThread = mutex.withLock {
-        val idx = threads.indexOfFirst { it.id == id }
-        val current = threads.getOrNull(idx) ?: MessageThread(id, participantIDs ?: emptyList())
-        val updated = current.copy(
-            name = name ?: current.name,
-            participantIds = participantIDs ?: current.participantIds
+        val existing = state.threads[id] ?: throw AppError.NotFound
+        val updated = existing.copy(
+            name = name ?: existing.name,
+            avatarKey = avatarKey ?: existing.avatarKey,
+            participantIDs = participantIDs ?: existing.participantIDs
         )
-        if (idx >= 0) threads[idx] = updated else threads.add(updated)
-        updated
+        state = state.copy(threads = state.threads + (id to updated))
+        persist()
+        updated.toThread(state.messages[id]?.map { it.toMessage() } ?: emptyList())
     }
 
-    override suspend fun deleteMessage(
-        messageID: String,
-        threadID: String,
-        requestingUserID: String
-    ) {
+    override suspend fun deleteMessage(messageID: UUID, threadID: String, requestingUserID: UUID) {
         mutex.withLock {
-            messagesByThread[threadID]?.removeAll { it.id == messageID }
+            val stored = state.messages[threadID] ?: return@withLock
+            val updated = stored.filterNot { it.id == messageID }
+            state = state.copy(messages = state.messages + (threadID to updated))
+            persist()
         }
     }
 
-    override suspend fun threads(): List<MessageThread> = mutex.withLock { threads.toList() }
+    // MARK: - Helpers
 
-    override suspend fun thread(id: String): MessageThread? = loadThread(id)
-
-    override suspend fun messages(threadId: String): List<DirectMessage> = mutex.withLock {
-        messagesByThread[threadId]?.toList() ?: emptyList()
+    private fun directThreadID(userA: UUID, userB: UUID): String {
+        val sorted = listOf(userA.toString(), userB.toString()).sorted()
+        return "dm#${sorted[0]}#${sorted[1]}"
     }
 
-    // ---- Seed helpers ----
-    private fun seedProducts(): List<Product> = listOf(
-        Product(
-            id = "p-1",
-            brand = "Ponsiv",
-            title = "Chaqueta bomber",
-            price = BigDecimal("149.99"),
-            sizes = listOf("S", "M", "L"),
-            imagePaths = listOf("assets/images/jacket.png"),
-            logoPath = "assets/logos/ponsiv.png",
-            category = "Chaquetas",
-            color = "Negro",
-            style = "Casual",
-            material = "Algodón",
-            season = "Invierno",
-            targetAudience = "Unisex"
-        )
+    private fun commentThreadKey(resourceID: String, type: Comment.ResourceType): String {
+        return "${type.name}#$resourceID"
+    }
+
+    private fun buildThreadMetadataIfNeeded(threadID: String, messages: List<DirectMessage>): PersistedThread? {
+        if (threadID.startsWith("dm#")) {
+            val parts = threadID.removePrefix("dm#").split("#")
+            if (parts.size == 2) {
+                return PersistedThread(
+                    id = threadID,
+                    participantIDs = parts.map { UUID.fromString(it) },
+                    name = null,
+                    avatarKey = null,
+                    createdBy = UUID.fromString(parts[0])
+                )
+            }
+        }
+        return null
+    }
+
+    private fun loadState(): PersistedState {
+        return runCatching {
+            if (!stateFile.exists()) return@runCatching PersistedState()
+            val text = stateFile.readText()
+            json.decodeFromString(PersistedState.serializer(), text)
+        }.getOrElse { PersistedState() }
+    }
+
+    private suspend fun persist() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val data = json.encodeToString(PersistedState.serializer(), state)
+                stateFile.writeText(data)
+            }
+        }
+    }
+
+    private fun hashPassword(plain: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val bytes = digest.digest(plain.toByteArray())
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    // MARK: - Product decoding from assets
+
+    @Serializable
+    private data class ProductInfo(
+        val nombre: String? = null,
+        val marca: String? = null,
+        val precio: Double? = null,
+        val tallas: List<String>? = null,
+        val categoria: String? = null,
+        val subcategoria: String? = null,
+        val descripcion: String? = null,
+        val relacionados: List<String>? = null,
+        val color: String? = null,
+        val estilo: String? = null,
+        val material: String? = null,
+        val temporada: String? = null,
+        val publico_objetivo: String? = null
     )
 
-    private fun seedLooks(): List<Look> = listOf(
-        Look(
-            id = "l-1",
-            title = "Invierno minimal",
-            description = "Look cálido con bomber negra",
-            authorId = seedUser().id,
-            productIds = seedProducts().map { it.id },
-            coverImagePath = "assets/images/jacket.png"
-        )
-    )
+    private fun decodeProducts(): List<Product> {
+        val base = "productos"
+        val assetManager = context.assets
+        val brands = assetManager.list(base)?.toList() ?: emptyList()
+        val logos = loadLogos()
+        val products = mutableListOf<Product>()
 
-    private fun seedWardrobe(): Wardrobe = Wardrobe(
-        id = "w-1",
-        name = "Favoritos",
-        productIds = seedProducts().map { it.id },
-        coverImagePath = seedProducts().firstOrNull()?.imagePaths?.firstOrNull()
-    )
+        for (brand in brands) {
+            val productDirs = assetManager.list("$base/$brand") ?: continue
+            for (productDir in productDirs) {
+                val infoPath = "$base/$brand/$productDir/info.json"
+                val infoJson = runCatching { assetManager.open(infoPath).bufferedReader().use { it.readText() } }.getOrNull()
+                    ?: continue
+                val info = json.decodeFromString(ProductInfo.serializer(), infoJson)
+                val resolvedBrand = info.marca ?: brand
+                val title = info.nombre ?: productDir
+                val price = BigDecimal.valueOf(info.precio ?: 0.0)
+                val sizes = info.tallas ?: emptyList()
+                val imagePaths = imageRelativePaths("$base/$brand/$productDir/fotos")
+                val logoPath = logos[resolvedBrand] ?: logos[brand]
 
-    private fun seedUser(): User = User(
-        id = "u-1",
-        name = "Ponsiv Demo",
-        username = "demo",
-        email = "demo@ponsiv.com",
-        avatarPath = "assets/logos/ponsiv.png",
-        bio = "Ponsiv demo user"
-    )
+                val product = Product(
+                    id = productDir,
+                    brand = resolvedBrand,
+                    title = title,
+                    price = price,
+                    sizes = sizes,
+                    imagePaths = imagePaths,
+                    logoPath = logoPath,
+                    category = info.categoria,
+                    subcategory = info.subcategoria,
+                    description = info.descripcion,
+                    relatedProductIDs = info.relacionados ?: emptyList(),
+                    color = info.color,
+                    style = info.estilo,
+                    material = info.material,
+                    season = info.temporada,
+                    targetAudience = info.publico_objetivo
+                )
+                products.add(product)
+            }
+        }
+
+        return products.sortedWith(compareBy({ it.brand.lowercase() }, { it.title.lowercase() }))
+    }
+
+    private fun imageRelativePaths(dir: String): List<String> {
+        val assetManager = context.assets
+        val files = assetManager.list(dir)?.toList() ?: emptyList()
+        return files.filter { name ->
+            val ext = name.substringAfterLast('.', "").lowercase()
+            ext in listOf("jpg", "jpeg", "png", "webp")
+        }.sorted().map { name -> "$dir/$name" }
+    }
+
+    private fun loadLogos(): Map<String, String> {
+        val assetManager = context.assets
+        val files = assetManager.list("logos")?.toList() ?: emptyList()
+        return files.associate { file ->
+            val stem = file.substringBeforeLast('.')
+            stem to "logos/$file"
+        }
+    }
 }

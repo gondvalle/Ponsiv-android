@@ -2,295 +2,264 @@ package com.ponsiv.features.profile.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ponsiv.core.model.Look
-import com.ponsiv.core.model.User
-import com.ponsiv.features.shared.AppState
-import com.ponsiv.ui.components.common.EmptyState
+import com.ponsiv.core.model.Wardrobe
+import com.ponsiv.features.shared.AppViewModel
+import com.ponsiv.ui.components.CollapsibleHeaderScrollView
+import com.ponsiv.ui.components.LookFeedSlideView
 import com.ponsiv.ui.components.common.PonsivAsyncImage
-import com.ponsiv.ui.components.navigation.PonsivTopBar
 import com.ponsiv.ui.components.theme.PonsivColors
 import com.ponsiv.ui.components.theme.PonsivRadii
 import com.ponsiv.ui.components.theme.PonsivSpacing
 
-enum class ProfileTab {
-    LOOKS,
-    WARDROBE,
-    ORDERS
-}
-
 @Composable
 fun ProfileScreen(
-    appState: AppState,
+    appViewModel: AppViewModel,
     onEditProfile: () -> Unit,
-    onSettings: () -> Unit,
-    onLogout: () -> Unit,
-    onLookClick: (Look) -> Unit,
-    onProductClick: (String) -> Unit,
-    onFollowersClick: () -> Unit,
-    onFollowingClick: () -> Unit
+    onShareProfile: () -> Unit,
+    onOpenFollowers: () -> Unit,
+    onOpenFollowing: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenWardrobe: (String) -> Unit,
+    onOpenLookInfo: (String) -> Unit
 ) {
-    val user = appState.user ?: return
+    val state by appViewModel.state.collectAsState()
+    val user = state.user
+    val looks = user?.let { appViewModel.looksFor(it.id) } ?: emptyList()
+    val wardrobes = user?.let { state.wardrobesByUser[it.id].orEmpty() } ?: emptyList()
 
-    var selectedTab by remember { mutableStateOf(ProfileTab.LOOKS) }
-
-    Column(
+    CollapsibleHeaderScrollView(
         modifier = Modifier
             .fillMaxSize()
-            .background(PonsivColors.Background)
-    ) {
-        // Top bar
-        PonsivTopBar(
-            title = "@${user.handle}",
-            centerTitle = true,
-            actions = {
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = "Configuración")
-                }
+            .background(PonsivColors.Background),
+        header = {
+            if (user != null) {
+                ProfileHeader(
+                    name = user.name,
+                    bio = user.bio,
+                    avatarPath = user.avatarPath,
+                    looksCount = looks.size,
+                    followersCount = appViewModel.followersCount(user.id),
+                    followingCount = appViewModel.followingCount(user.id),
+                    onOpenFollowers = onOpenFollowers,
+                    onOpenFollowing = onOpenFollowing
+                )
             }
-        )
-
-        // Profile header
-        ProfileHeader(
-            user = user,
-            looksCount = appState.looksByUser(user.id.toString()).size,
-            followersCount = 0, // TODO: Load from state
-            followingCount = 0, // TODO: Load from state
-            onEditProfile = onEditProfile,
-            onFollowersClick = onFollowersClick,
-            onFollowingClick = onFollowingClick
-        )
-
-        // Tabs
-        TabRow(
-            selectedTabIndex = selectedTab.ordinal,
-            containerColor = PonsivColors.Surface,
-            contentColor = PonsivColors.Accent
-        ) {
-            Tab(
-                selected = selectedTab == ProfileTab.LOOKS,
-                onClick = { selectedTab = ProfileTab.LOOKS },
-                icon = { Icon(Icons.Outlined.Favorite, contentDescription = "Looks") }
-            )
-            Tab(
-                selected = selectedTab == ProfileTab.WARDROBE,
-                onClick = { selectedTab = ProfileTab.WARDROBE },
-                icon = { Icon(Icons.Outlined.Checkroom, contentDescription = "Armario") }
-            )
-            Tab(
-                selected = selectedTab == ProfileTab.ORDERS,
-                onClick = { selectedTab = ProfileTab.ORDERS },
-                icon = { Icon(Icons.Outlined.Receipt, contentDescription = "Pedidos") }
-            )
-        }
-
-        // Tab content
-        when (selectedTab) {
-            ProfileTab.LOOKS -> {
-                val userLooks = appState.looksByUser(user.id.toString())
-                if (userLooks.isEmpty()) {
-                    EmptyState(
-                        title = "No tienes looks",
-                        subtitle = "Crea tu primer look para compartirlo",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(PonsivSpacing.xs),
-                        horizontalArrangement = Arrangement.spacedBy(PonsivSpacing.xs),
-                        verticalArrangement = Arrangement.spacedBy(PonsivSpacing.xs)
+        },
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(PonsivSpacing.m)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = PonsivSpacing.l),
+                    horizontalArrangement = Arrangement.spacedBy(PonsivSpacing.m)
+                ) {
+                    Button(
+                        onClick = onEditProfile,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PonsivColors.SurfaceMuted,
+                            contentColor = PonsivColors.PrimaryText
+                        )
                     ) {
-                        items(userLooks) { look ->
-                            PonsivAsyncImage(
-                                imageUrl = look.coverPath,
-                                contentDescription = look.title,
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clickable { onLookClick(look) },
-                                contentScale = ContentScale.Crop
-                            )
-                        }
+                        androidx.compose.material3.Icon(Icons.Default.Edit, contentDescription = null)
+                        Spacer(modifier = Modifier.size(PonsivSpacing.xs))
+                        Text("Editar")
+                    }
+                    Button(
+                        onClick = onShareProfile,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PonsivColors.Accent,
+                            contentColor = PonsivColors.Surface
+                        )
+                    ) {
+                        androidx.compose.material3.Icon(Icons.Default.Share, contentDescription = null)
+                        Spacer(modifier = Modifier.size(PonsivSpacing.xs))
+                        Text("Compartir")
                     }
                 }
-            }
-            ProfileTab.WARDROBE -> {
-                val wardrobeProducts = appState.wardrobeProductIDs.mapNotNull { appState.productById(it) }
-                if (wardrobeProducts.isEmpty()) {
-                    EmptyState(
-                        title = "Tu armario está vacío",
-                        subtitle = "Guarda productos que te gusten",
-                        modifier = Modifier.fillMaxSize()
+
+                Spacer(modifier = Modifier.size(PonsivSpacing.s))
+
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = PonsivSpacing.l),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PonsivColors.SurfaceMuted,
+                        contentColor = PonsivColors.PrimaryText
                     )
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(PonsivSpacing.xs),
-                        horizontalArrangement = Arrangement.spacedBy(PonsivSpacing.xs),
-                        verticalArrangement = Arrangement.spacedBy(PonsivSpacing.xs)
-                    ) {
-                        items(wardrobeProducts) { product ->
-                            PonsivAsyncImage(
-                                imageUrl = product.imagePaths.firstOrNull(),
-                                contentDescription = product.title,
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clickable { onProductClick(product.id) },
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                    }
+                ) {
+                    Text("Ajustes")
                 }
-            }
-            ProfileTab.ORDERS -> {
-                if (appState.orders.isEmpty()) {
-                    EmptyState(
-                        title = "No tienes pedidos",
-                        subtitle = "Tus compras aparecerán aquí",
-                        modifier = Modifier.fillMaxSize()
+
+                Text(
+                    text = "Wardrobes",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = PonsivSpacing.l)
+                )
+
+                wardrobes.forEach { wardrobe ->
+                    WardrobeRow(
+                        wardrobe = wardrobe,
+                        onOpen = { onOpenWardrobe(wardrobe.id.toString()) }
                     )
-                } else {
-                    // TODO: Implement orders list
+                }
+
+                Text(
+                    text = "Looks",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = PonsivSpacing.l)
+                )
+
+                looks.forEach { look ->
+                    LookFeedSlideView(look = look, onOpenLook = { onOpenLookInfo(look.id) })
                 }
             }
         }
-    }
+    )
 }
 
 @Composable
 private fun ProfileHeader(
-    user: User,
+    name: String,
+    bio: String?,
+    avatarPath: String?,
     looksCount: Int,
     followersCount: Int,
     followingCount: Int,
-    onEditProfile: () -> Unit,
-    onFollowersClick: () -> Unit,
-    onFollowingClick: () -> Unit
+    onOpenFollowers: () -> Unit,
+    onOpenFollowing: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(PonsivColors.Surface)
-            .padding(PonsivSpacing.l),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(PonsivSpacing.l)
     ) {
-        // Avatar
-        if (user.avatarPath != null) {
-            PonsivAsyncImage(
-                imageUrl = user.avatarPath,
-                contentDescription = user.name,
-                modifier = Modifier
-                    .size(80.dp)
-                    .clip(CircleShape),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(80.dp)
-                    .clip(CircleShape)
-                    .background(PonsivColors.AccentMuted),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = user.initials,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = PonsivColors.PrimaryText
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (avatarPath != null) {
+                PonsivAsyncImage(
+                    imageUrl = avatarPath,
+                    contentDescription = name,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(PonsivColors.AccentMuted),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = name.take(1).uppercase(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = PonsivColors.PrimaryText
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.size(PonsivSpacing.m))
+
+            Column {
+                Text(name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                bio?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PonsivColors.SecondaryText
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(PonsivSpacing.m))
 
-        // Name
-        Text(
-            text = user.name,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-        )
-
-        // Bio
-        if (!user.bio.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(PonsivSpacing.xs))
-            Text(
-                text = user.bio,
-                style = MaterialTheme.typography.bodyMedium,
-                color = PonsivColors.SecondaryText,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        Spacer(modifier = Modifier.height(PonsivSpacing.l))
-
-        // Stats
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            StatItem(value = looksCount.toString(), label = "Looks")
-            StatItem(
-                value = followersCount.toString(),
-                label = "Seguidores",
-                onClick = onFollowersClick
-            )
-            StatItem(
-                value = followingCount.toString(),
-                label = "Siguiendo",
-                onClick = onFollowingClick
-            )
-        }
-
-        Spacer(modifier = Modifier.height(PonsivSpacing.l))
-
-        // Edit profile button
-        OutlinedButton(
-            onClick = onEditProfile,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(PonsivRadii.s)
-        ) {
-            Text("Editar perfil")
+        Row(horizontalArrangement = Arrangement.spacedBy(PonsivSpacing.l)) {
+            StatChip(label = "Looks", value = looksCount.toString(), onClick = {})
+            StatChip(label = "Seguidores", value = followersCount.toString(), onClick = onOpenFollowers)
+            StatChip(label = "Siguiendo", value = followingCount.toString(), onClick = onOpenFollowing)
         }
     }
 }
 
 @Composable
-private fun StatItem(
-    value: String,
-    label: String,
-    onClick: (() -> Unit)? = null
-) {
+private fun StatChip(label: String, value: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(PonsivSpacing.s),
+            .clip(RoundedCornerShape(PonsivRadii.m))
+            .background(PonsivColors.SurfaceMuted)
+            .clickable { onClick() }
+            .padding(horizontal = PonsivSpacing.m, vertical = PonsivSpacing.s),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = PonsivColors.SecondaryText
-        )
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = PonsivColors.SecondaryText)
+    }
+}
+
+@Composable
+private fun WardrobeRow(
+    wardrobe: Wardrobe,
+    onOpen: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .padding(horizontal = PonsivSpacing.l)
+            .fillMaxWidth()
+            .clickable { onOpen() },
+        shape = RoundedCornerShape(PonsivRadii.m)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(PonsivSpacing.m),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(wardrobe.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${wardrobe.productIDs.size} productos",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PonsivColors.SecondaryText
+                )
+            }
+            Text("Ver", color = PonsivColors.Accent)
+        }
     }
 }

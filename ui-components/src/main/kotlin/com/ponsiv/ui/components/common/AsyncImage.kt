@@ -34,7 +34,7 @@ fun PonsivAsyncImage(
     val resolvedUrl = when {
         imageUrl == null -> null
         imageUrl.startsWith("http://") || imageUrl.startsWith("https://") -> imageUrl
-        imageUrl.startsWith("file://") -> imageUrl
+        imageUrl.startsWith("file://") || imageUrl.startsWith("file:") -> imageUrl
         imageUrl.startsWith("asset://") -> "file:///android_asset/${imageUrl.removePrefix("asset://")}"
         else -> "file:///android_asset/$imageUrl"
     }

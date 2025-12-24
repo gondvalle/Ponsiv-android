@@ -1,9 +1,12 @@
 package com.ponsiv.infrastructure.assets
 
-/**
- * Placeholder that mirrors the Swift AssetLocator behavior.
- * For now it returns the original path so Compose screens can resolve bundled assets.
- */
-object AssetLocator {
-    fun resolve(path: String?): String? = path
+import android.content.Context
+
+class AssetLocator(private val context: Context) {
+    fun urlFor(relativePath: String): String? {
+        return runCatching {
+            context.assets.open(relativePath).close()
+            "file:///android_asset/$relativePath"
+        }.getOrNull()
+    }
 }

@@ -1,21 +1,15 @@
 package com.ponsiv.core.util
 
-sealed class AppError : Exception() {
-    data class Network(override val message: String) : AppError()
-    data class Server(val code: Int, override val message: String) : AppError()
-    data class Authentication(override val message: String) : AppError()
-    data class Validation(override val message: String) : AppError()
-    data class NotFound(override val message: String) : AppError()
-    data class Unknown(override val message: String) : AppError()
-
-    companion object {
-        fun fromThrowable(throwable: Throwable): AppError {
-            return when (throwable) {
-                is AppError -> throwable
-                is java.net.UnknownHostException -> Network("Sin conexión a Internet")
-                is java.net.SocketTimeoutException -> Network("Tiempo de espera agotado")
-                else -> Unknown(throwable.message ?: "Error desconocido")
-            }
-        }
-    }
+sealed class AppError(message: String) : Exception(message) {
+    object NotFound : AppError("El recurso solicitado no existe.")
+    object InvalidCredentials : AppError("Email o contraseña incorrectos.")
+    object EmailAlreadyUsed : AppError("Ese email ya está registrado.")
+    object DecodingFailed : AppError("No se pudo decodificar la respuesta.")
+    object PersistenceFailed : AppError("No se pudieron guardar los datos.")
+    object MissingSession : AppError("Debes iniciar sesión para continuar.")
+    object MissingUser : AppError("El usuario no está disponible.")
+    object Cancelled : AppError("La operación se canceló.")
+    object BrandNotFound : AppError("No encontramos una marca con esas credenciales.")
+    data class Underlying(val error: Throwable) :
+        AppError(error.message ?: "Error desconocido")
 }

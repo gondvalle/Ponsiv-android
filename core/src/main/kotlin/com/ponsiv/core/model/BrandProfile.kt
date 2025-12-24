@@ -5,10 +5,15 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class BrandProfile(
     val id: String,
-    val name: String,
-    val logoPath: String? = null,
-    val description: String? = null,
-    val followers: List<String> = emptyList(),
-    val website: String? = null,
-    val catalogProductIds: List<String> = emptyList()
+    var description: String = "",
+    var highlightedProductIDs: List<String> = emptyList(),
+    var claim: String? = null,
+    var socialLinks: List<BrandSocialLink> = emptyList(),
+    var theme: String? = null
+)
+
+@Serializable
+data class BrandSocialLink(
+    val platform: String,
+    val url: String
 )

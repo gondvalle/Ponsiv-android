@@ -13,8 +13,8 @@ import javax.inject.Inject
 
 data class ProfileUiState(
     val user: User? = null,
-    val followers: List<String> = emptyList(),
-    val following: List<String> = emptyList()
+    val followers: List<java.util.UUID> = emptyList(),
+    val following: List<java.util.UUID> = emptyList()
 )
 
 @HiltViewModel

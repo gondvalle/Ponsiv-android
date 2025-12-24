@@ -1,62 +1,49 @@
 package com.ponsiv.core.model
 
+import kotlinx.datetime.Instant
 import java.math.BigDecimal
-import java.text.NumberFormat
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlinx.datetime.Clock
 
 object FormatterUtils {
-    private val priceFormatter: NumberFormat by lazy {
-        NumberFormat.getCurrencyInstance(Locale("es", "ES")).apply {
-            maximumFractionDigits = 2
-            minimumFractionDigits = 2
+    private val priceFormatter: DecimalFormat by lazy {
+        val symbols = DecimalFormatSymbols(Locale("en", "GB")).apply {
+            decimalSeparator = '.'
         }
+        DecimalFormat("0.00", symbols)
     }
 
     private val orderDateFormatter: SimpleDateFormat by lazy {
-        SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale("es", "ES"))
-    }
-
-    private val shortDateFormatter: SimpleDateFormat by lazy {
-        SimpleDateFormat("dd/MM/yyyy", Locale("es", "ES"))
-    }
-
-    private val timeFormatter: SimpleDateFormat by lazy {
-        SimpleDateFormat("HH:mm", Locale("es", "ES"))
+        SimpleDateFormat("d MMMM yyyy", Locale("es", "ES"))
     }
 
     fun formatPrice(price: BigDecimal): String {
-        return priceFormatter.format(price)
+        return "${priceFormatter.format(price)} €"
     }
 
-    fun formatOrderDate(timestamp: Long): String {
-        return orderDateFormatter.format(Date(timestamp))
+    fun formatOrderDate(date: Instant): String {
+        return orderDateFormatter.format(java.util.Date(date.toEpochMilliseconds()))
     }
 
-    fun formatShortDate(timestamp: Long): String {
-        return shortDateFormatter.format(Date(timestamp))
+    fun truncate(text: String, maxLength: Int): String {
+        if (maxLength <= 0 || text.length <= maxLength) return text
+        return text.take(maxLength).trim() + "…"
     }
 
-    fun formatTime(timestamp: Long): String {
-        return timeFormatter.format(Date(timestamp))
-    }
-
-    fun formatRelativeTime(timestamp: Long): String {
-        val now = System.currentTimeMillis()
-        val diff = now - timestamp
-
-        val seconds = diff / 1000
-        val minutes = seconds / 60
-        val hours = minutes / 60
-        val days = hours / 24
-
+    fun formatRelativeDate(date: Instant): String {
+        val now = Clock.System.now()
+        val diffSeconds = (now.epochSeconds - date.epochSeconds).toInt()
+        val seconds = abs(diffSeconds)
         return when {
-            days > 7 -> formatShortDate(timestamp)
-            days > 0 -> "${days}d"
-            hours > 0 -> "${hours}h"
-            minutes > 0 -> "${minutes}m"
-            else -> "ahora"
+            seconds < 60 -> "Ahora"
+            seconds < 3600 -> "Hace ${seconds / 60} min"
+            seconds < 86400 -> "Hace ${seconds / 3600} h"
+            seconds < 2592000 -> "Hace ${seconds / 86400} d"
+            else -> orderDateFormatter.format(java.util.Date(date.toEpochMilliseconds()))
         }
     }
 }

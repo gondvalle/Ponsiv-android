@@ -17,8 +17,10 @@ import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import android.content.Context
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -69,7 +71,7 @@ abstract class InfrastructureBindings {
 object InfrastructureModule {
     @Provides
     @Singleton
-    fun provideDataStore(): PonsivDataStore = PonsivDataStore()
+    fun provideDataStore(@ApplicationContext context: Context): PonsivDataStore = PonsivDataStore(context)
 
     @Provides
     @Singleton

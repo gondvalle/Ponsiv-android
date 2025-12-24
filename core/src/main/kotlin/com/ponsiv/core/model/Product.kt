@@ -1,7 +1,5 @@
 package com.ponsiv.core.model
 
-import com.ponsiv.core.model.BigDecimalSerializer
-import com.ponsiv.core.model.FormatterUtils
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.math.BigDecimal
@@ -11,7 +9,6 @@ data class Product(
     val id: String,
     val brand: String,
     val title: String,
-    @SerialName("precio")
     val price: @Serializable(with = BigDecimalSerializer::class) BigDecimal,
     val sizes: List<String> = emptyList(),
     @SerialName("imagePaths")

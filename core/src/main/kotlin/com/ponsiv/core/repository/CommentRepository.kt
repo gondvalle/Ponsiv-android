@@ -1,6 +1,7 @@
 package com.ponsiv.core.repository
 
 import com.ponsiv.core.model.Comment
+import java.util.UUID
 
 interface CommentRepository {
     suspend fun loadComments(
@@ -13,13 +14,19 @@ interface CommentRepository {
         resourceType: Comment.ResourceType,
         author: Comment.Author,
         message: String,
-        parentID: String? = null
+        parentID: UUID? = null
     ): Comment
 
     suspend fun deleteComment(
-        commentID: String,
+        commentID: UUID,
         resourceID: String,
         resourceType: Comment.ResourceType,
-        requestingUserID: String
+        requestingUserID: UUID
     )
+
+    suspend fun toggleLike(commentID: UUID, userID: UUID): Boolean
+
+    suspend fun likedCommentIDs(userID: UUID): List<UUID>
+
+    suspend fun likeCounts(commentIDs: List<UUID>): Map<UUID, Int>
 }

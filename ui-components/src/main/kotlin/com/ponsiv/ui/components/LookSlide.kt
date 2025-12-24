@@ -29,7 +29,7 @@ fun LookFeedSlideView(
             .padding(spacing.md)
     ) {
         RemoteImageView(
-            url = look.coverImagePath,
+            url = look.coverPath,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(220.dp),

@@ -19,10 +19,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.ponsiv.core.model.Product
 import com.ponsiv.ui.components.common.PonsivAsyncImage
 import com.ponsiv.ui.components.theme.PonsivColors
@@ -44,6 +46,7 @@ fun ProductDetailScreen(
 ) {
     var selectedSize by remember { mutableStateOf<String?>(null) }
     var selectedColor by remember { mutableStateOf<String?>(null) }
+    var imageScale by remember { mutableStateOf(1f) }
 
     val pagerState = rememberPagerState(pageCount = { product.imagePaths.size.coerceAtLeast(1) })
 
@@ -67,7 +70,17 @@ fun ProductDetailScreen(
                     PonsivAsyncImage(
                         imageUrl = product.imagePaths.getOrNull(page),
                         contentDescription = "${product.title} - imagen ${page + 1}",
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(page) {
+                                detectTransformGestures { _, _, zoom, _ ->
+                                    imageScale = (imageScale * zoom).coerceIn(1f, 3f)
+                                }
+                            }
+                            .graphicsLayer(
+                                scaleX = imageScale,
+                                scaleY = imageScale
+                            ),
                         contentScale = ContentScale.Crop
                     )
                 }
@@ -198,35 +211,6 @@ fun ProductDetailScreen(
                             fontWeight = FontWeight.Bold
                         )
                     )
-
-                    if (product.discountPrice != null) {
-                        Text(
-                            text = product.displayOriginalPrice,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                textDecoration = TextDecoration.LineThrough
-                            ),
-                            color = PonsivColors.SecondaryText
-                        )
-
-                        product.discountPercentage?.let { discount ->
-                            Surface(
-                                shape = RoundedCornerShape(PonsivRadii.xs),
-                                color = PonsivColors.Destructive
-                            ) {
-                                Text(
-                                    text = "-${discount}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = PonsivColors.Surface,
-                                    modifier = Modifier.padding(
-                                        horizontal = PonsivSpacing.s,
-                                        vertical = PonsivSpacing.xs
-                                    )
-                                )
-                            }
-                        }
-                    }
                 }
 
                 // Sizes

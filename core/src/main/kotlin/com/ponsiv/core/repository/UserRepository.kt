@@ -7,7 +7,7 @@ interface UserRepository {
     suspend fun createUser(request: CreateUserRequest): User
     suspend fun authenticate(email: String, password: String): User
     suspend fun currentUser(): User?
-    suspend fun updateCurrentUser(update: (User) -> User): User
+    suspend fun updateCurrentUser(update: (User) -> Unit): User
     suspend fun logout()
     suspend fun setCurrentUser(user: User?)
     suspend fun allUsers(): List<User>

@@ -1,13 +1,19 @@
 package com.ponsiv.core.model
 
 import kotlinx.serialization.Serializable
+import java.util.UUID
 
 @Serializable
 data class MessageThread(
     val id: String,
-    val participantIds: List<String>,
-    val name: String? = null,
-    val isGroup: Boolean = false,
-    val lastMessage: DirectMessage? = null,
-    val unreadCount: Int = 0
-)
+    var participantIDs: List<@Serializable(with = UUIDSerializer::class) UUID>,
+    var name: String? = null,
+    var avatarKey: String? = null,
+    var messages: List<DirectMessage> = emptyList()
+) {
+    val lastMessage: DirectMessage?
+        get() = messages.lastOrNull()
+
+    val isGroup: Boolean
+        get() = id.startsWith("grp#") || participantIDs.toSet().size > 2
+}

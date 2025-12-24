@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.ponsiv.features.brand.ui.BrandRootScreen
 import com.ponsiv.features.auth.ui.LoginScreen
 import com.ponsiv.features.shared.AppPhase
 import com.ponsiv.features.shared.AppViewModel
@@ -22,7 +23,13 @@ fun RootScreen(
     when (state.phase) {
         AppPhase.LOADING -> LoadingView()
         AppPhase.NEEDS_AUTHENTICATION -> LoginScreen(appViewModel)
-        AppPhase.READY -> MainScaffold(appState = state, appViewModel = appViewModel)
+        AppPhase.READY -> {
+            if (state.brandSession != null) {
+                BrandRootScreen(brand = state.brandSession.brandName, appViewModel = appViewModel)
+            } else {
+                MainScaffold(appState = state, appViewModel = appViewModel)
+            }
+        }
         AppPhase.FAILED -> ErrorView(state.errorMessage ?: "Error desconocido") { appViewModel.bootstrap() }
     }
 }

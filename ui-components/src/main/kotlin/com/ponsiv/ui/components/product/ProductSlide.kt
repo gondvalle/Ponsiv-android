@@ -33,6 +33,7 @@ fun ProductSlide(
     onLikeClick: () -> Unit,
     onWardrobeClick: () -> Unit,
     onAddToCartClick: () -> Unit,
+    onShareClick: () -> Unit,
     onProductClick: () -> Unit,
     onBrandClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -100,7 +101,7 @@ fun ProductSlide(
             ActionButton(
                 icon = Icons.Outlined.Share,
                 contentDescription = "Compartir",
-                onClick = { /* TODO: Share */ },
+                onClick = onShareClick,
                 tint = Color.White
             )
         }

@@ -9,10 +9,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 data class CommentUiState(
-    val comments: List<Comment> = emptyList()
+    val comments: List<Comment> = emptyList(),
+    val likedCommentIDs: Set<String> = emptySet(),
+    val likeCounts: Map<String, Int> = emptyMap()
 )
 
 @HiltViewModel
@@ -26,7 +29,14 @@ class CommentsViewModel @Inject constructor(
     fun load(resourceId: String, resourceType: Comment.ResourceType) {
         viewModelScope.launch {
             val comments = commentRepository.loadComments(resourceId, resourceType)
-            _state.value = CommentUiState(comments)
+            val user = userRepository.currentUser()
+            val liked = user?.let { commentRepository.likedCommentIDs(it.id) } ?: emptyList()
+            val counts = commentRepository.likeCounts(comments.map { it.id })
+            _state.value = CommentUiState(
+                comments = comments,
+                likedCommentIDs = liked.map { it.toString() }.toSet(),
+                likeCounts = counts.mapKeys { it.key.toString() }
+            )
         }
     }
 
@@ -39,6 +49,14 @@ class CommentsViewModel @Inject constructor(
                 author = Comment.Author(user.id, user.name, user.avatarPath),
                 message = message
             )
+            load(resourceId, resourceType)
+        }
+    }
+
+    fun toggleLike(resourceId: String, resourceType: Comment.ResourceType, commentId: String) {
+        viewModelScope.launch {
+            val user = userRepository.currentUser() ?: return@launch
+            commentRepository.toggleLike(UUID.fromString(commentId), user.id)
             load(resourceId, resourceType)
         }
     }

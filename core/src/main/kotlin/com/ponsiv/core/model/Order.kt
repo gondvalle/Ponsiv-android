@@ -1,35 +1,28 @@
 package com.ponsiv.core.model
 
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 import kotlinx.serialization.Serializable
-import java.math.BigDecimal
-import com.ponsiv.core.model.BigDecimalSerializer
+import java.util.UUID
 
 @Serializable
 data class Order(
-    val id: String,
-    val userId: String,
-    val items: List<CartItem>,
-    @Serializable(with = BigDecimalSerializer::class)
-    val total: BigDecimal,
-    val status: OrderStatus = OrderStatus.Pending,
-    val createdAt: Long = System.currentTimeMillis()
+    val id: @Serializable(with = UUIDSerializer::class) UUID = UUID.randomUUID(),
+    var productID: String,
+    var brand: String,
+    var title: String,
+    var size: String,
+    var status: Status = Status.Processing,
+    @Serializable(with = InstantSerializer::class)
+    var createdAt: Instant = Clock.System.now()
 )
 
 @Serializable
-data class CartItem(
-    val product: Product,
-    val quantity: Int,
-    val size: String? = null
-) {
-    val lineTotal: BigDecimal
-        get() = product.price.multiply(BigDecimal(quantity))
+enum class Status(val label: String) {
+    Processing("Procesando"),
+    Shipped("En reparto"),
+    Delivered("Entregado")
 }
 
-@Serializable
-enum class OrderStatus {
-    Pending,
-    Paid,
-    Shipped,
-    Delivered,
-    Cancelled
-}
+val Order.localizedDate: String
+    get() = FormatterUtils.formatOrderDate(createdAt)

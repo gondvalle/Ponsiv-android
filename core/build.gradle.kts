@@ -38,6 +38,7 @@ android {
 dependencies {
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.5.0")
 
     // Kotlinx Collections Immutable
     implementation("org.jetbrains.kotlinx:kotlinx-collections-immutable:0.3.7")

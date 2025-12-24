@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.ponsiv.features.shared.AppViewModel
 import com.ponsiv.features.explore.viewmodel.ExploreViewModel
 import com.ponsiv.ui.components.ProductSlideView
 
@@ -19,6 +20,7 @@ import com.ponsiv.ui.components.ProductSlideView
 fun ExploreScreen(
     onOpenProduct: (String) -> Unit,
     onAddToCart: (String) -> Unit,
+    appViewModel: AppViewModel,
     viewModel: ExploreViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
@@ -33,8 +35,8 @@ fun ExploreScreen(
             items(state.products, key = { it.id }) { product ->
                 ProductSlideView(
                     product = product,
-                    isLiked = false,
-                    onToggleLike = { /* handle elsewhere */ },
+                    isLiked = appViewModel.isLiked(product.id),
+                    onToggleLike = { appViewModel.toggleLike(product) },
                     onAddToCart = { onAddToCart(product.id) },
                     onOpenDetail = { onOpenProduct(product.id) }
                 )

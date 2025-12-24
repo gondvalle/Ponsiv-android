@@ -36,6 +36,8 @@ import com.ponsiv.ui.components.theme.PonsivSpacing
 fun CommentsSheet(
     comments: List<Comment>,
     currentUserId: String,
+    likedCommentIDs: Set<String>,
+    likeCounts: Map<String, Int>,
     onClose: () -> Unit,
     onPostComment: (String) -> Unit,
     onLikeComment: (String) -> Unit,
@@ -55,11 +57,25 @@ fun CommentsSheet(
                 )
             )
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = PonsivSpacing.s),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(PonsivColors.SecondaryText.copy(alpha = 0.3f))
+            )
+        }
+
         // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(PonsivSpacing.l),
+                .padding(horizontal = PonsivSpacing.l, vertical = PonsivSpacing.m),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -78,7 +94,7 @@ fun CommentsSheet(
             }
         }
 
-        HorizontalDivider(color = PonsivColors.SecondaryText.copy(alpha = 0.2f))
+        HorizontalDivider(color = PonsivColors.SecondaryText.copy(alpha = 0.15f))
 
         // Comments list
         if (comments.isEmpty()) {
@@ -97,15 +113,16 @@ fun CommentsSheet(
                 items(comments) { comment ->
                     CommentItem(
                         comment = comment,
-                        isLiked = false, // TODO: Track liked comments
+                        isLiked = likedCommentIDs.contains(comment.id.toString()),
+                        likesCount = likeCounts[comment.id.toString()] ?: 0,
                         onLikeClick = { onLikeComment(comment.id.toString()) },
-                        onAuthorClick = { onAuthorClick(comment.authorId.toString()) }
+                        onAuthorClick = { onAuthorClick(comment.author.id.toString()) }
                     )
                 }
             }
         }
 
-        HorizontalDivider(color = PonsivColors.SecondaryText.copy(alpha = 0.2f))
+        HorizontalDivider(color = PonsivColors.SecondaryText.copy(alpha = 0.15f))
 
         // Input field
         Row(
@@ -162,6 +179,7 @@ fun CommentsSheet(
 private fun CommentItem(
     comment: Comment,
     isLiked: Boolean,
+    likesCount: Int,
     onLikeClick: () -> Unit,
     onAuthorClick: () -> Unit
 ) {
@@ -171,10 +189,10 @@ private fun CommentItem(
             .padding(horizontal = PonsivSpacing.l, vertical = PonsivSpacing.s)
     ) {
         // Author avatar
-        if (comment.authorAvatarPath != null) {
+        if (comment.author.avatarPath != null) {
             PonsivAsyncImage(
-                imageUrl = comment.authorAvatarPath,
-                contentDescription = comment.authorName,
+                imageUrl = comment.author.avatarPath,
+                contentDescription = comment.author.name,
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
@@ -191,7 +209,7 @@ private fun CommentItem(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = comment.authorName.take(1).uppercase(),
+                    text = comment.author.name.take(1).uppercase(),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold
                     ),
@@ -208,7 +226,7 @@ private fun CommentItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = comment.authorName,
+                    text = comment.author.name,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.SemiBold
                     ),
@@ -225,7 +243,7 @@ private fun CommentItem(
             Spacer(modifier = Modifier.height(PonsivSpacing.xs))
 
             Text(
-                text = comment.text,
+                text = comment.message,
                 style = MaterialTheme.typography.bodyMedium
             )
 
@@ -236,14 +254,14 @@ private fun CommentItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(PonsivSpacing.xs)
             ) {
-                if (comment.likesCount > 0) {
-                    Text(
-                        text = "${comment.likesCount} me gusta",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PonsivColors.SecondaryText
-                    )
-                }
+            if (likesCount > 0) {
+                Text(
+                    text = "$likesCount me gusta",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PonsivColors.SecondaryText
+                )
             }
+        }
         }
 
         // Like button

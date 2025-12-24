@@ -1,6 +1,5 @@
 package com.ponsiv.features.messages.viewmodel
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ponsiv.core.model.DirectMessage
@@ -27,7 +26,8 @@ class ConversationViewModel @Inject constructor(
 
     fun load(threadId: String) {
         viewModelScope.launch {
-            _state.value = ConversationUiState(messagingRepository.messages(threadId))
+            val thread = messagingRepository.loadThread(threadId)
+            _state.value = ConversationUiState(thread?.messages ?: emptyList())
         }
     }
 
